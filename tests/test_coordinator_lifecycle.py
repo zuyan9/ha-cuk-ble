@@ -947,3 +947,35 @@ def test_shutdown_does_not_cancel_active_idle_cleanup(monkeypatch) -> None:
         assert coordinator._idle_task is None
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "contract,expected",
+    [
+        (0x072D0746, ("pd_fixed", "pd_fixed")),
+        (0x082D0746, ("pd_pps", "pd_fixed")),
+        (0x072D0846, ("pd_fixed", "pd_pps")),
+        (0x07000046, ("unknown_0x04", "pd")),
+        (None, ("unknown_0x04", "pd")),
+    ],
+)
+def test_snapshot_uses_active_c1_c2_contracts(contract, expected):
+    word = types.SimpleNamespace
+    values = {
+        (2, 1): word(value=0xC9020401),
+        (2, 2): word(value=0xC8040301),
+        (2, 3): word(value=0x32010301),
+        (2, 0x12): word(value=0x072D0746),
+    }
+    if contract is not None:
+        values[2, 0x11] = word(value=contract)
+    data = coordinator_module._build_snapshot(values)
+    assert tuple(data.ports[p].protocol_name for p in ("c1", "c2")) == expected
+    assert data.ports["c1"].protocol_code == 4
+    assert data.ports["c3"].protocol_name == "pd"
+    assert data.total_power_w == 12.52
+    values[2, 1] = word(value=0)
+    del values[2, 2]
+    ports = coordinator_module._build_snapshot(values).ports
+    assert ports["c1"].protocol_name == "idle"
+    assert "c2" not in ports

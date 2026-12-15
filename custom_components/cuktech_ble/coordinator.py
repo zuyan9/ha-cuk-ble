@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
 
@@ -34,6 +34,7 @@ from .lib.ports import (
     PORTS,
     PortInfo,
     decode_pdo_caps,
+    decode_pdo_kind,
     decode_port_info,
 )
 from .lib.xiaomi import MiAuthClient
@@ -582,6 +583,12 @@ def _build_snapshot(values: dict[tuple[int, int], Any]) -> AD1204UData:
     c1c2 = _u32(0x11)
     if c1c2 is not None:
         pdo.update(decode_pdo_caps(c1c2, high_port="c1", low_port="c2"))
+        # C1/C2 telemetry can change protocol code under the same PD contract.
+        kinds = decode_pdo_kind(c1c2, high_port="c1", low_port="c2")
+        for port, kind in kinds.items():
+            info = ports.get(port)
+            if kind is not None and info is not None and info.in_use:
+                ports[port] = replace(info, protocol_name=kind)
     c3a = _u32(0x12)
     if c3a is not None:
         pdo.update(decode_pdo_caps(c3a, high_port="c3", low_port="a"))
