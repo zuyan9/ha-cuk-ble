@@ -965,17 +965,58 @@ def test_snapshot_uses_active_c1_c2_contracts(contract, expected):
         (2, 1): word(value=0xC9020401),
         (2, 2): word(value=0xC8040301),
         (2, 3): word(value=0x32010301),
-        (2, 0x12): word(value=0x072D0746),
+        (2, 0x12): word(value=0x072D0746, status=0),
     }
     if contract is not None:
-        values[2, 0x11] = word(value=contract)
+        values[2, 0x11] = word(value=contract, status=0)
     data = coordinator_module._build_snapshot(values)
     assert tuple(data.ports[p].protocol_name for p in ("c1", "c2")) == expected
     assert data.ports["c1"].protocol_code == 4
-    assert data.ports["c3"].protocol_name == "pd"
+    assert data.ports["c3"].protocol_name == "pd_fixed"
     assert data.total_power_w == 12.52
     values[2, 1] = word(value=0)
     del values[2, 2]
     ports = coordinator_module._build_snapshot(values).ports
     assert ports["c1"].protocol_name == "idle"
     assert "c2" not in ports
+
+
+@pytest.mark.parametrize(
+    "pair,status,expected",
+    [
+        (0x071B010F, 0, "pd_fixed"),
+        (0x081B010F, 0, "pd_pps"),
+        (0x091B010F, 0, "pd_pps"),
+        (0x0700081B, 0, "unknown"),
+        (0x011B071B, 0, "unknown"),
+        (0x071B010F, 1, "unknown"),
+        (None, 0, "unknown"),
+    ],
+)
+def test_snapshot_c3_shared_rail(pair, status, expected):
+    word = types.SimpleNamespace
+    values = {
+        (2, 3): word(value=0x5A0A6001),
+        (2, 4): word(value=0x32026001),
+    }
+    if pair is not None:
+        values[2, 0x12] = word(value=pair, status=status)
+    data = coordinator_module._build_snapshot(values)
+    assert data.ports["c3"].protocol_name == expected
+    assert data.ports["c3"].protocol_code == 0x60
+    assert data.ports["a"].protocol_name == "usb_a"
+    assert data.total_power_w == 10
+    if status:
+        assert data.pdo_caps_w["c3"] is None
+    values[2, 3] = word(value=0)
+    assert coordinator_module._build_snapshot(values).ports["c3"].protocol_name == "idle"
+    del values[2, 3]
+    assert "c3" not in coordinator_module._build_snapshot(values).ports
+
+
+def test_c1_c2_does_not_infer_pps_from_unverified_kind():
+    ports = coordinator_module._build_snapshot({
+        (2, 1): types.SimpleNamespace(value=0xC9020301),
+        (2, 0x11): types.SimpleNamespace(value=0x092D0000, status=0),
+    }).ports
+    assert ports["c1"].protocol_name == "pd"
