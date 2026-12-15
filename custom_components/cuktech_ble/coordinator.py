@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
 
@@ -34,6 +34,7 @@ from .lib.ports import (
     PORTS,
     PortInfo,
     decode_pdo_caps,
+    decode_pdo_kind,
     decode_port_info,
 )
 from .lib.xiaomi import MiAuthClient
@@ -579,12 +580,22 @@ def _build_snapshot(values: dict[tuple[int, int], Any]) -> AD1204UData:
         return None if item is None else bool(item.value)
 
     pdo: dict[str, int | None] = {p: None for p in PORTS}
-    c1c2 = _u32(0x11)
-    if c1c2 is not None:
-        pdo.update(decode_pdo_caps(c1c2, high_port="c1", low_port="c2"))
-    c3a = _u32(0x12)
-    if c3a is not None:
-        pdo.update(decode_pdo_caps(c3a, high_port="c3", low_port="a"))
+    for piid, high, low in ((0x11, "c1", "c2"), (0x12, "c3", "a")):
+        item = values.get((2, piid))
+        kinds = {}
+        if item is not None and item.status == 0:
+            word = int(item.value)
+            pdo.update(decode_pdo_caps(word, high_port=high, low_port=low))
+            kinds = decode_pdo_kind(word, high_port=high, low_port=low)
+        for port in (high, low):
+            info = ports.get(port)
+            if port == "a" or info is None or not info.in_use:
+                continue
+            kind = kinds.get(port)
+            # C3 can report 0x60 under a PD load. Avoid labelling it USB-A
+            # without a usable contract. Keep C1/C2 telemetry as fallback.
+            if kind is not None or port == "c3":
+                ports[port] = replace(info, protocol_name=kind or "unknown")
 
     total = round(sum(info.power_w for info in ports.values()), 2)
     return AD1204UData(

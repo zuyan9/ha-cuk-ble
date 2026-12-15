@@ -140,11 +140,14 @@ def decode_pdo_kind(value: int, *, high_port: str, low_port: str) -> dict[str, s
     """Extract PDO kind (`pd_fixed`/`pd_pps`/None) for the two paired ports."""
     low_half = value & 0xFFFF
     high_half = (value >> 16) & 0xFFFF
-    def _kind(half: int) -> str | None:
+    def _kind(half: int, port: str) -> str | None:
         if (half & 0xFF) == 0:
             return None
-        return PDO_KIND_BY_HIGH_BYTE.get((half >> 8) & 0xFF)
+        code = (half >> 8) & 0xFF
+        if port == "c3" and code == 0x09:
+            return "pd_pps"
+        return PDO_KIND_BY_HIGH_BYTE.get(code)
     return {
-        low_port: _kind(low_half),
-        high_port: _kind(high_half),
+        low_port: _kind(low_half, low_port),
+        high_port: _kind(high_half, high_port),
     }
